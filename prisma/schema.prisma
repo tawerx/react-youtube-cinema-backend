@@ -1,0 +1,92 @@
+// schema.prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum RoomVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum JoinStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id         String        @id @default(uuid())
+  username   String?       @unique
+  socketId   String        @unique @map("socket_id")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  memberships RoomMember[]
+
+  // две разные связи с JoinRequest:
+  requests    JoinRequest[]            @relation("JoinRequestApplicant") // как заявитель
+  decisions   JoinRequest[]            @relation("JoinDecider")          // как одобряющий
+
+  @@map("users")
+}
+
+model Room {
+  id                 String         @id @default(uuid())
+  visibility         RoomVisibility @default(PUBLIC)
+  inviteCode         String?        @unique @map("invite_code")
+  currentVideoId     String?        @map("current_video_id")
+  currentVideoTitle  String?        @map("current_video_title")
+  currentVideoTimeMs Int?            @default(0) @map("current_video_time_ms")
+  currentVideoChannel String?        @map("current_video_channel")
+  currentVideoImageUrl String?      @map("current_video_image_url")
+  updatedAt          DateTime       @default(now()) @map("updated_at")
+
+  members   RoomMember[]
+  requests  JoinRequest[]           // можно без имени, т.к. единственная связь Room↔JoinRequest
+
+  @@map("rooms")
+}
+
+model RoomMember {
+  roomId   String
+  userId   String
+  role     Role      @default(USER)
+  isHost   Boolean   @default(false) @map("is_host")
+  currentTimeMs Int   @default(0)     @map("current_time_ms")
+  joinedAt DateTime  @default(now()) @map("joined_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, userId])
+  @@map("room_members")
+}
+
+
+model JoinRequest {
+  id        String      @id @default(uuid())
+  roomId    String
+  userId    String
+  status    JoinStatus  @default(PENDING)
+  createdAt DateTime    @default(now()) @map("created_at")
+  decidedAt DateTime?   @map("decided_at")
+  decidedBy String?     @map("decided_by")
+
+  room    Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  // две связи к User должны иметь ИМЕНА и обратные стороны в User
+  user    User  @relation("JoinRequestApplicant", fields: [userId], references: [id])
+  decider User? @relation("JoinDecider",          fields: [decidedBy], references: [id])
+
+  @@unique([roomId, userId])
+  @@map("join_requests")
+}

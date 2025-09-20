@@ -236,7 +236,23 @@ export function roomSocket(io: Server, socket: Socket) {
         },
       });
 
+      const user = await prisma.user.findFirst({
+        where: {
+          socketId: socket.id,
+        },
+        select: {
+          memberships: {
+            select: {
+              role: true,
+            },
+          },
+        },
+      });
+
+      const userRole = user?.memberships[0]?.role;
+
       socket.emit("getInfo", { roomInfo });
+      io.to(socket.id).emit("role", { role: userRole });
       io.in(roomId).emit("getUsers", { users });
     } catch (error) {
       console.log(error);

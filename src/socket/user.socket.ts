@@ -1,6 +1,8 @@
 import { Server, Socket } from "socket.io";
 import { prisma } from "../prisma";
 
+const JOIN_ROOM_EVENT = "rooms:room";
+
 export const userSocket = (io: Server, socket: Socket) => {
   socket.on("socketConnect", async ({ nickName }) => {
     try {
@@ -10,6 +12,8 @@ export const userSocket = (io: Server, socket: Socket) => {
           username: nickName,
         },
       });
+
+      socket.join(JOIN_ROOM_EVENT);
     } catch (error) {
       console.log(error);
     }

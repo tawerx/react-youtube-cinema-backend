@@ -29,34 +29,31 @@ export const playerSocket = (io: Server, socket: Socket) => {
           id: true,
         },
       });
+      const roomTime = await prisma.room.findFirst({
+        where: {
+          id: roomId,
+        },
+        select: {
+          currentVideoTimeMs: true,
+        },
+      });
 
-      if (user) {
-        const roomTime = await prisma.room.findFirst({
+      if (user && roomTime && roomTime.currentVideoTimeMs) {
+        await prisma.roomMember.update({
           where: {
-            id: roomId,
+            roomId_userId: {
+              roomId: roomId,
+              userId: user.id,
+            },
           },
-          select: {
-            currentVideoTimeMs: true,
+          data: {
+            currentTimeMs: roomTime.currentVideoTimeMs,
           },
         });
 
-        if (roomTime && roomTime.currentVideoTimeMs) {
-          await prisma.roomMember.update({
-            where: {
-              roomId_userId: {
-                roomId: roomId,
-                userId: user.id,
-              },
-            },
-            data: {
-              currentTimeMs: roomTime.currentVideoTimeMs,
-            },
-          });
-
-          socket.emit("syncUsersToRoomTime", {
-            time: roomTime.currentVideoTimeMs,
-          });
-        }
+        socket.emit("syncUsersToRoomTime", {
+          time: roomTime.currentVideoTimeMs,
+        });
       }
     } catch (error) {
       console.log(error);

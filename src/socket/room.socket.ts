@@ -1,5 +1,8 @@
 import { Server, Socket } from "socket.io";
 import { prisma } from "../prisma";
+import { access } from "fs";
+
+const JOIN_ROOM_EVENT = "rooms:room";
 
 export type setVideo = {
   roomId: string;
@@ -66,6 +69,30 @@ export const handleDisconnectSocket = async (io: Server, socket: Socket) => {
               id: roomId.roomId,
             },
           });
+
+          const rooms = await prisma.room.findMany({
+            select: {
+              id: true,
+              currentVideoId: true,
+              currentVideoTitle: true,
+              currentVideoTimeMs: true,
+              currentVideoChannel: true,
+              currentVideoImageUrl: true,
+              _count: {
+                select: {
+                  members: true,
+                },
+              },
+            },
+            where: {
+              visibility: "PUBLIC",
+            },
+          });
+
+          io.in(JOIN_ROOM_EVENT).emit(
+            "getRooms:ok",
+            rooms.sort((a, b) => b.id.localeCompare(a.id))
+          );
         } else {
           const adminExist = await prisma.roomMember.findFirst({
             where: {
@@ -158,7 +185,10 @@ export function roomSocket(io: Server, socket: Socket) {
         },
       });
 
-      socket.emit("getRooms:ok", rooms);
+      socket.emit(
+        "getRooms:ok",
+        rooms.sort((a, b) => b.id.localeCompare(a.id))
+      );
     } catch (error) {
       console.log(error);
     }
@@ -197,9 +227,32 @@ export function roomSocket(io: Server, socket: Socket) {
         });
       }
 
+      const rooms = await prisma.room.findMany({
+        select: {
+          id: true,
+          currentVideoId: true,
+          currentVideoTitle: true,
+          currentVideoTimeMs: true,
+          currentVideoChannel: true,
+          currentVideoImageUrl: true,
+          _count: {
+            select: {
+              members: true,
+            },
+          },
+        },
+        where: {
+          visibility: "PUBLIC",
+        },
+      });
+
+      io.in(JOIN_ROOM_EVENT).emit(
+        "getRooms:ok",
+        rooms.sort((a, b) => b.id.localeCompare(a.id))
+      );
+
       socket.join(room.id);
       io.to(socket.id).emit("createRoom:ok", { roomId: room.id });
-      io.to(socket.id).emit("role", { role: "ADMIN" });
     } catch (error) {
       console.log(error);
     }
@@ -310,9 +363,26 @@ export function roomSocket(io: Server, socket: Socket) {
           where: {
             socketId: socket.id,
           },
+          select: {
+            id: true,
+            memberships: {
+              select: {
+                role: true,
+              },
+            },
+          },
         });
 
-        if (user) {
+        const roomVisiblity = await prisma.room.findFirst({
+          where: {
+            id: roomId,
+          },
+          select: {
+            visibility: true,
+          },
+        });
+
+        if (user && roomVisiblity?.visibility === "PUBLIC") {
           await prisma.roomMember.create({
             data: {
               roomId,
@@ -322,27 +392,61 @@ export function roomSocket(io: Server, socket: Socket) {
               currentTimeMs: 0,
             },
           });
-        }
 
-        const users = await prisma.roomMember.findMany({
-          where: {
-            roomId,
-          },
-          select: {
-            role: true,
-            currentTimeMs: true,
-            user: {
-              select: {
-                username: true,
-                socketId: true,
+          const users = await prisma.roomMember.findMany({
+            where: {
+              roomId,
+            },
+            select: {
+              role: true,
+              currentTimeMs: true,
+              user: {
+                select: {
+                  username: true,
+                  socketId: true,
+                },
               },
             },
-          },
-        });
+          });
 
-        socket.join(roomId);
-        io.in(roomId).emit("getUsers", { users });
-        socket.emit("role", { role: "USER" });
+          socket.join(roomId);
+          io.in(roomId).emit("getUsers", { users });
+          socket.emit("role", { role: "USER" });
+        } else if (
+          user &&
+          user.memberships[0]?.role !== "ADMIN" &&
+          roomVisiblity?.visibility === "PRIVATE"
+        ) {
+          await prisma.joinRequest.create({
+            data: {
+              roomId,
+              userId: user?.id,
+            },
+          });
+
+          const requestUsers = await prisma.joinRequest.findMany({
+            where: {
+              roomId,
+            },
+            select: {
+              user: {
+                select: {
+                  username: true,
+                  socketId: true,
+                },
+              },
+            },
+          });
+
+          io.in(roomId).emit("getRequestUsers", { requestUsers });
+        } else if (
+          user &&
+          user.memberships[0]?.role === "ADMIN" &&
+          roomVisiblity?.visibility === "PRIVATE"
+        ) {
+          socket.join(roomId);
+          socket.emit("accessToJoinRoom", { access: "ACCEPT" });
+        }
       } catch (error) {
         console.log(error);
       }
@@ -355,11 +459,17 @@ export function roomSocket(io: Server, socket: Socket) {
         where: {
           id: roomId,
         },
+        select: {
+          visibility: true,
+        },
       });
 
       if (roomExist) {
         socket.join(roomId);
-        io.to(socket.id).emit("getAnswerAboutRoom", { answer: true });
+        io.to(socket.id).emit("getAnswerAboutRoom", {
+          answer: true,
+          visibility: roomExist.visibility,
+        });
       } else {
         io.to(socket.id).emit("getAnswerAboutRoom", { answer: false });
       }
@@ -375,6 +485,129 @@ export function roomSocket(io: Server, socket: Socket) {
       console.log(error);
     }
   });
+
+  socket.on("socketLeaveRoomsPage", () => {
+    socket.leave(JOIN_ROOM_EVENT);
+  });
+
+  socket.on(
+    "accessUserToJoinRoom",
+    async ({ roomId, socketId }: { roomId: string; socketId: string }) => {
+      try {
+        const user = await prisma.user.findUnique({
+          where: {
+            socketId: socketId,
+          },
+          select: {
+            id: true,
+          },
+        });
+
+        if (user) {
+          await prisma.roomMember.create({
+            data: {
+              roomId,
+              userId: user.id,
+              role: "USER",
+              isHost: false,
+              currentTimeMs: 0,
+            },
+          });
+
+          await prisma.joinRequest.deleteMany({
+            where: {
+              roomId,
+              userId: user.id,
+            },
+          });
+
+          const requestUsers = await prisma.joinRequest.findMany({
+            where: {
+              roomId,
+            },
+            select: {
+              user: {
+                select: {
+                  username: true,
+                  socketId: true,
+                },
+              },
+            },
+          });
+
+          const users = await prisma.roomMember.findMany({
+            where: {
+              roomId,
+            },
+            select: {
+              role: true,
+              currentTimeMs: true,
+              user: {
+                select: {
+                  username: true,
+                  socketId: true,
+                },
+              },
+            },
+          });
+
+          const targetSocket = io.sockets.sockets.get(socketId);
+          targetSocket?.join(roomId);
+
+          io.in(roomId).emit("getUsers", { users });
+          io.in(roomId).emit("getRequestUsers", { requestUsers });
+          io.to(socketId).emit("accessToJoinRoom", { access: "ACCEPT" });
+        }
+      } catch (error) {
+        console.log(error);
+      }
+    }
+  );
+
+  socket.on(
+    "rejectUserToJoinRoom",
+    async ({ roomId, socketId }: { roomId: string; socketId: string }) => {
+      try {
+        const user = await prisma.user.findUnique({
+          where: {
+            socketId: socketId,
+          },
+          select: {
+            id: true,
+          },
+        });
+
+        if (user) {
+          await prisma.joinRequest.deleteMany({
+            where: {
+              roomId,
+              userId: user.id,
+            },
+          });
+
+          const requestUsers = await prisma.joinRequest.findMany({
+            where: {
+              roomId,
+            },
+            select: {
+              user: {
+                select: {
+                  username: true,
+                  socketId: true,
+                },
+              },
+            },
+          });
+
+          io.in(roomId).emit("getRequestUsers", { requestUsers });
+        }
+
+        io.to(socketId).emit("accessToJoinRoom", { access: "REJECT" });
+      } catch (error) {
+        console.log(error);
+      }
+    }
+  );
 
   socket.on("disconnect", async () => {
     try {

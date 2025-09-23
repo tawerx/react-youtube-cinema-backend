@@ -31,6 +31,7 @@ model User {
   createdAt  DateTime      @default(now()) @map("created_at")
 
   memberships RoomMember[]
+  offers      OfferVideo[]
 
   // две разные связи с JoinRequest:
   requests    JoinRequest[]            @relation("JoinRequestApplicant") // как заявитель
@@ -48,12 +49,33 @@ model Room {
   currentVideoTimeMs Int?            @default(0) @map("current_video_time_ms")
   currentVideoChannel String?        @map("current_video_channel")
   currentVideoImageUrl String?      @map("current_video_image_url")
+  durationIso String?   @map("duration_iso")
+  durationSec Int?      @map("duration_sec")
   updatedAt          DateTime       @default(now()) @map("updated_at")
 
+  offerVideos OfferVideo[]
   members   RoomMember[]
   requests  JoinRequest[]           // можно без имени, т.к. единственная связь Room↔JoinRequest
 
   @@map("rooms")
+}
+
+model OfferVideo {
+  id String @id @default(uuid())
+  title String 
+  videoId String @unique @map("video_id")
+  durationIso String?   @map("duration_iso")
+  durationSec Int?      @map("duration_sec")
+  imageUrl String       @map("image_url")
+  channel String
+  userId String
+  roomId String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("offer_videos")
 }
 
 model RoomMember {

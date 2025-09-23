@@ -1,6 +1,8 @@
 import { Server, Socket } from "socket.io";
 import { prisma } from "../prisma";
 import { access } from "fs";
+import { SelectedVideo } from "../shared/types";
+import e from "express";
 
 const JOIN_ROOM_EVENT = "rooms:room";
 
@@ -11,6 +13,8 @@ export type setVideo = {
     title: string;
     image: string;
     channel: string;
+    duractionIso: string;
+    duractionSec: number;
   };
 };
 
@@ -324,6 +328,8 @@ export function roomSocket(io: Server, socket: Socket) {
           currentVideoTimeMs: 0,
           currentVideoChannel: selectedVideo.channel,
           currentVideoImageUrl: selectedVideo.image,
+          durationIso: selectedVideo.duractionIso,
+          durationSec: selectedVideo.duractionSec,
         },
       });
 
@@ -337,6 +343,8 @@ export function roomSocket(io: Server, socket: Socket) {
           currentVideoTimeMs: true,
           currentVideoChannel: true,
           currentVideoImageUrl: true,
+          durationIso: true,
+          durationSec: true,
         },
       });
 
@@ -603,6 +611,76 @@ export function roomSocket(io: Server, socket: Socket) {
         }
 
         io.to(socketId).emit("accessToJoinRoom", { access: "REJECT" });
+      } catch (error) {
+        console.log(error);
+      }
+    }
+  );
+
+  socket.on(
+    "setOfferVideo",
+    async ({
+      roomId,
+      selectedVideo,
+    }: {
+      roomId: string;
+      selectedVideo: SelectedVideo;
+    }) => {
+      try {
+        const userId = await prisma.user.findFirst({
+          where: {
+            socketId: socket.id,
+          },
+          select: {
+            id: true,
+          },
+        });
+
+        if (userId) {
+          await prisma.offerVideo.create({
+            data: {
+              channel: selectedVideo.channel,
+              title: selectedVideo.title,
+              videoId: selectedVideo.videoId,
+              durationIso: selectedVideo.duractionIso,
+              durationSec: selectedVideo.duractionSec,
+              imageUrl: selectedVideo.imageUrl,
+              roomId: roomId,
+              userId: userId.id,
+            },
+          });
+
+          const offerVideos = await prisma.offerVideo.findMany({
+            where: {
+              roomId: roomId,
+            },
+          });
+
+          io.in(roomId).emit("getOfferVideos", { videos: offerVideos });
+        }
+      } catch (error) {
+        console.log(error);
+      }
+    }
+  );
+
+  socket.on(
+    "deleteOfferVideo",
+    async ({ roomId, videoId }: { roomId: string; videoId: string }) => {
+      try {
+        await prisma.offerVideo.delete({
+          where: {
+            videoId: videoId,
+          },
+        });
+
+        const offerVideos = await prisma.offerVideo.findMany({
+          where: {
+            roomId: roomId,
+          },
+        });
+
+        io.in(roomId).emit("getOfferVideos", { videos: offerVideos });
       } catch (error) {
         console.log(error);
       }

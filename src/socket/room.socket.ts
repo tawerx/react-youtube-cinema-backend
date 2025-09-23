@@ -11,7 +11,7 @@ export type setVideo = {
   selectedVideo: {
     videoId: string;
     title: string;
-    image: string;
+    imageUrl: string;
     channel: string;
     duractionIso: string;
     duractionSec: number;
@@ -82,6 +82,8 @@ export const handleDisconnectSocket = async (io: Server, socket: Socket) => {
               currentVideoTimeMs: true,
               currentVideoChannel: true,
               currentVideoImageUrl: true,
+              durationIso: true,
+              durationSec: true,
               _count: {
                 select: {
                   members: true,
@@ -178,6 +180,8 @@ export function roomSocket(io: Server, socket: Socket) {
           currentVideoTimeMs: true,
           currentVideoChannel: true,
           currentVideoImageUrl: true,
+          durationIso: true,
+          durationSec: true,
           _count: {
             select: {
               members: true,
@@ -239,6 +243,8 @@ export function roomSocket(io: Server, socket: Socket) {
           currentVideoTimeMs: true,
           currentVideoChannel: true,
           currentVideoImageUrl: true,
+          durationIso: true,
+          durationSec: true,
           _count: {
             select: {
               members: true,
@@ -327,7 +333,7 @@ export function roomSocket(io: Server, socket: Socket) {
           currentVideoTitle: selectedVideo.title,
           currentVideoTimeMs: 0,
           currentVideoChannel: selectedVideo.channel,
-          currentVideoImageUrl: selectedVideo.image,
+          currentVideoImageUrl: selectedVideo.imageUrl,
           durationIso: selectedVideo.duractionIso,
           durationSec: selectedVideo.duractionSec,
         },
@@ -347,6 +353,32 @@ export function roomSocket(io: Server, socket: Socket) {
           durationSec: true,
         },
       });
+
+      const rooms = await prisma.room.findMany({
+        select: {
+          id: true,
+          currentVideoId: true,
+          currentVideoTitle: true,
+          currentVideoTimeMs: true,
+          currentVideoChannel: true,
+          currentVideoImageUrl: true,
+          durationIso: true,
+          durationSec: true,
+          _count: {
+            select: {
+              members: true,
+            },
+          },
+        },
+        where: {
+          visibility: "PUBLIC",
+        },
+      });
+
+      io.in(JOIN_ROOM_EVENT).emit(
+        "getRooms:ok",
+        rooms.sort((a, b) => b.id.localeCompare(a.id))
+      );
 
       io.in(roomId).emit("getVideo", { video });
     } catch (error) {
